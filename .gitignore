@@ -1,0 +1,5 @@
+# Minecraft server runtime data: world, configs, downloaded server jar, installed plugins.
+/server/
+
+# Root-level IDE project files (the watchdog module keeps its own .gitignore).
+/.idea/

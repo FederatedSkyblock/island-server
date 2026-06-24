@@ -1,0 +1,84 @@
+# Standalone island Minecraft server (Paper 1.21.11).
+#
+# Receives players sent from the lobby via the Minecraft transfer packet (`/transfer`), so it has
+# accepts-transfers enabled. All runtime data (world, configs, the downloaded server jar, plugins)
+# lives in ./server, which is gitignored.
+#
+# `docker compose up --build` builds the watchdog and (forked) BentoBox plugins from their GitHub
+# sources (see Dockerfile) and starts the server with them installed — one command, no helper script.
+name: islandserver
+
+services:
+  mc:
+    build:
+      context: .
+      # Source refs for the plugins built from GitHub. Pin to a branch or a commit SHA. Because
+      # `ADD <url>` is cached by URL, bump the ref (or `docker compose build --no-cache`) to pull
+      # new commits on the same branch.
+      #
+      # WATCHDOG_SOURCE / BENTOBOX_SOURCE select where the source comes from:
+      #   remote (default) -> the GitHub repo at the *_REF above
+      #   local            -> the ../watchdog / ../BentoBox working copy (the *_local contexts below)
+      # e.g.  WATCHDOG_SOURCE=local BENTOBOX_SOURCE=local docker compose build
+      args:
+        WATCHDOG_REF: main
+        WATCHDOG_SOURCE: ${WATCHDOG_SOURCE:-remote}
+        BENTOBOX_REF: develop
+        BENTOBOX_SOURCE: ${BENTOBOX_SOURCE:-remote}
+        BSKYBLOCK_VERSION: "1.20.0"
+        BORDER_VERSION: "4.8.4"
+      # Local working copies, used only when the matching *_SOURCE is "local" (otherwise not loaded).
+      additional_contexts:
+        watchdog_local: ../watchdog
+        bentobox_local: ../BentoBox
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    # Published 1:1 so the in-container listen port equals the host port. The watchdog reports its
+    # own server-port to central at pairing; keeping them identical means the address central records
+    # is actually reachable by players (a 25566->25565 remap would advertise the wrong port).
+    ports:
+      - "25566:25566"   # game (connect directly to host:25566)
+    environment:
+      EULA: "TRUE"
+      TYPE: PAPER
+      VERSION: "1.21.11"
+      MEMORY: "2G"
+      ONLINE_MODE: "TRUE"
+      # Listen on the same port we publish, so server.port (which the watchdog reports to central at
+      # pairing) is the port players actually connect to.
+      SERVER_PORT: "25566"
+      # Default (vanilla) worlds are deactivated so only BSkyBlock's island worlds matter:
+      #  - Overworld: can't be removed, so make it an empty void world (inert). BSkyBlock sends
+      #    players to their island; the void overworld just satisfies the mandatory primary level.
+      LEVEL_TYPE: "minecraft:flat"
+      GENERATOR_SETTINGS: '{"layers":[],"biome":"minecraft:the_void"}'
+      #  - End: disabled in bukkit.yml by the entrypoint (allow-end: false) -> world_the_end not loaded.
+      #  - Nether: disables portal travel. NOTE: on MC 1.21.11 this does NOT stop the vanilla
+      #    world_nether from loading (allow-nether only governs portals and was removed as a
+      #    property in 1.21.9). Fully unloading world_nether needs a plugin (see watchdog).
+      ALLOW_NETHER: "FALSE"
+      # BSkyBlock island worlds. The watchdog plugin reads these at load and writes them into the
+      # BSkyBlock addon config before BentoBox enables, so the island nether/end are never generated
+      # (only bskyblock_world exists). Source of truth lives here, not in the generated ./server data.
+      BSKYBLOCK_NETHER: "false"
+      BSKYBLOCK_END: "false"
+      # Central service (island world + BentoBox data source). watchdog downloads this server's island
+      # from here on boot. Inside Docker "localhost" is the container itself, so reach the host's
+      # published central port (8080) via host.docker.internal (see extra_hosts below).
+      CENTRAL_BASE_URL: "http://host.docker.internal:8080"
+      # Signed JWT issued to this island server at pairing; identifies the owning player to central.
+      # Empty => unpaired/new island (BSkyBlock generates a fresh classic island). Set via the host
+      # env or an .env file for a paired server.
+      CENTRAL_TOKEN: "${CENTRAL_TOKEN:-}"
+      # Accept players sent here via the transfer packet (e.g. /transfer from the lobby). itzg's
+      # dedicated ACCEPTS_TRANSFERS var has been unreliable (itzg/docker-minecraft-server#3733), so
+      # set the server property directly to be safe.
+      CUSTOM_SERVER_PROPERTIES: |
+        accepts-transfers=true
+    # Lets CENTRAL_BASE_URL=host.docker.internal resolve to the Docker host (where central's 8080 is
+    # published) on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./server:/data

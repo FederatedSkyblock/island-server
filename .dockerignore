@@ -1,0 +1,5 @@
+# Plugin sources are pulled from GitHub during the build; the context only needs entrypoint.sh.
+.git/
+.idea/
+server/
+README.md
